@@ -10,6 +10,8 @@ total cross section, we approximate a DiracDelta function with one that is
 2*epsilon wide and 1/(2*epsilon) high, so that the integral is 1.
 """
 
+import numpy as np
+
 from sntools.event import Event
 from sntools.interaction_channels import BaseChannel
 
@@ -68,14 +70,12 @@ class Channel(BaseChannel):
             eNu: neutrino energy
             eE:  energy of outgoing (detected) particle
         """
-        if eNu < e_thr or abs(self.get_eE(eNu) - eE) > epsilon:
-            # This should never happen, since we set bounds for eE and eNu accordingly above
-            # ... but just in case:
-            return 0
+        
+        zero_mask = (abs(self.get_eE(eNu) - eE) > epsilon) | (eNu < e_thr)
 
         sigma = 1.08E-38 * ((eNu - e_thr) / 939)**2 * 1.11**2  # Assume beta * kappa = 1.11 (see discussion above)
         sigma *= (5.067731E10)**2  # convert cm^2 to MeV^-2: http://www.wolframalpha.com/input/?i=cm%2F(hbar+*+c)+in+MeV%5E(-1)
-        return sigma / (2 * epsilon)  # Ensure that integration over eE yields sigma
+        return np.where(zero_mask, 0, sigma / (2 * epsilon))  # Ensure that integration over eE yields sigma
     
     def total_sigma(self, eNu):
         """Return total cross section in MeV^-2.
@@ -83,11 +83,10 @@ class Channel(BaseChannel):
         Input:
             eNu: neutrino energy (in MeV)
         """
-        if eNu < e_thr:
-            return 0
+        
         sigma = 1.08E-38 * ((eNu - e_thr) / 939)**2 * 1.11**2  # Assume beta * kappa = 1.11 (see discussion above)
         sigma *= (5.067731E10)**2  # convert cm^2 to MeV^-2: http://www.wolframalpha.com/input/?i=cm%2F(hbar+*+c)+in+MeV%5E(-1)
-        return sigma
+        return np.where(eNu < e_thr, 0, sigma)
 
     def dSigma_dCosT(self, eNu, cosT):
         """Return differential cross section in MeV^-2 as a function of the emission angle of the outgoing (detected) particle.

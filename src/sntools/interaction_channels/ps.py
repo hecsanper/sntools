@@ -7,6 +7,7 @@ This neutrino-proton scattering process only has a NC channel. The calculation a
 Written by S. Valder (2022), based on other interaction channels in sntools.
 """
 
+import numpy as np
 from math import pi, sqrt, log
 from scipy import integrate
 
@@ -50,8 +51,9 @@ class Channel(BaseChannel):
             eNu: neutrino energy
             eE:  energy of outgoing (detected) particle
         """
-        if eE < self.bounds_eE(eNu)[0] or eE > self.bounds_eE(eNu)[1]:
-            return 0
+        if eNu <= self.bounds_eNu[0]:
+            return 0.0
+        zero_mask = (eE < self.bounds_eE(eNu)[0]) | (eE > self.bounds_eE(eNu)[1])
  
         if self.flavor in ("e", "x"):  # neutrino
             cA = cA_0
@@ -63,7 +65,9 @@ class Channel(BaseChannel):
 
         result = (((gF**2 * mP) / (2 * pi * eNu**2)) * (((cV + cA)**2 * eNu**2) + ((cV - cA)**2 * (eNu - T)**2) - ((cV**2 - cA**2) * mP * T)))
 
-        if result < 0:
+        result = np.where(zero_mask, 0, result)
+
+        if np.any(result) < 0:
             raise ValueError(f"Calculated negative cross section for E_nu={eNu}, E_e={eE}. Aborting...")
         
         return result

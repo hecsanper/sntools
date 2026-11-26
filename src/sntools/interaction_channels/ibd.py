@@ -3,7 +3,9 @@
 Based on Strumia/Vissani (2003), arXiv:astro-ph/0302055.
 """
 
-from math import pi, sqrt, log
+import numpy as np
+from numpy import sqrt, log
+from math import pi
 from sntools.interaction_channels import BaseChannel
 
 from sntools.event import Event
@@ -50,8 +52,9 @@ class Channel(BaseChannel):
             eNu: neutrino energy
             eE:  energy of outgoing (detected) particle
         """
-        if eNu < eThr or eE < self.bounds_eE(eNu)[0] or eE > self.bounds_eE(eNu)[1]:
-            return 0
+        if eNu < eThr:
+            return 0.0
+        zero_mask = (eE < self.bounds_eE(eNu)[0]) | (eE > self.bounds_eE(eNu)[1])
         # above eq. (11)
         s_minus_u = 2 * mP * (eNu + eE) - mE**2
         t = mN**2 - mP**2 - 2 * mP * (eNu - eE)
@@ -90,9 +93,9 @@ class Channel(BaseChannel):
         abs_M_squared = A - B * s_minus_u + C * s_minus_u**2  # eq. (5)
         rad_correction = alpha / pi * (6.00352 + 3 / 2 * log(mP / (2 * eE)) + 1.2 * (mE / eE)**1.5)  # eq. (14)
 
-        result = sigma0 / eNu**2 * abs_M_squared * (1 + rad_correction)
+        result = np.where(zero_mask, 0, sigma0 / eNu**2 * abs_M_squared * (1 + rad_correction))
 
-        if result < 0:
+        if np.any(result < 0):
             raise ValueError(f"Calculated negative cross section for E_nu={eNu}, E_e={eE}. Aborting...")
 
         return result
@@ -143,6 +146,8 @@ class Channel(BaseChannel):
             list with minimum & maximum allowed energy of outgoing (detected) particle
         """
         s = 2 * mP * eNu + mP**2
+        if (s - (mN - mE)**2) * (s - (mN + mE)**2) < 0 or s < 0:
+            raise ValueError(f"Kinematically forbidden E_nu={eNu}. Aborting...")
         pE_cm = sqrt((s - (mN - mE)**2) * (s - (mN + mE)**2)) / (2 * sqrt(s))
         eE_cm = (s - mN**2 + mE**2) / (2 * sqrt(s))
 

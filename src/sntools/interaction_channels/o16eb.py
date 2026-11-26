@@ -12,6 +12,7 @@ Instead, below we implement an approximation to DiracDelta: a function that's
 2*epsilon wide and 1/(2*epsilon) high, so that the integral is 1.
 """
 
+import numpy as np
 from math import log10
 import random
 
@@ -68,21 +69,26 @@ class Channel(BaseChannel):
 
         return [eMin, eMax]
 
-    def get_eE(self, eNu, cosT=0):
+    def get_eE(self, eNu, cosT=0, level=None):
         """Return energy (in MeV) of outgoing (detected) particle.
 
         Input:
             eNu:  neutrino energy (in MeV)
             cosT: cosine of the angle between neutrino and outgoing (detected) particle
+            level: excitation level (1, 2, 3 or 4) of the nucleus or None (default).
+                If None, the level is chosen randomly with probability proportional to the partial cross-section.
         """
         # find allowed excitation energies
         allowed = []
         for g in range(1, 5):
             if eNu >= fit_parameters[g][0] + cherenkov_threshold:
                 eE = eNu - fit_parameters[g][0]
+                if g == level:
+                    return eE
                 sigma = self.partial_dSigma_dE(eNu, eE, g)
                 allowed.append([eE, sigma])
-
+        if level is not None:
+            return None  # level was specified but not allowed for this eNu
         # choose from allowed eE with probability proportional to partial cross-section
         sigma_max = max([sigma for _, sigma in allowed])
         while True:
@@ -107,13 +113,15 @@ class Channel(BaseChannel):
 
     def partial_dSigma_dE(self, eNu, eE, g):  # eq. (4) of arXiv:1809.08398
         eG, a, b, c = fit_parameters[g]
-
-        if abs(eNu - eE - eG) > epsilon:
-            return 0
+        
+        if eNu < eG + cherenkov_threshold:
+            return np.zeros_like(eE)
+    
+        zero_mask = abs(eNu - eE - eG) > epsilon
 
         d = log10(eNu**0.25 - eG**0.25)
         log_sigma = a + b * d + c * d**2
-        return 10**log_sigma
+        return np.where(zero_mask, 0, 10**log_sigma)
     
     def partial_total_sigma(self, eNu, g):  # eq. (4) of arXiv:1809.08398
         eG, a, b, c = fit_parameters[g]
@@ -147,10 +155,9 @@ class Channel(BaseChannel):
         """
         # Plots in PRD 36,2283 show this behaves roughly similar to the analogous
         # nu_e reaction, so we use the same approximation. (hep-ph/0307050, eq. B7)
-        if abs(cosT) > 1:
-            return 0
+        zero_mask = abs(cosT) > 1
         x = ((eNu - 11.23) / 25)**4
-        return 1 - cosT * (1 + x) / (3 + x)
+        return np.where(zero_mask, 0, 1 - cosT * (1 + x) / (3 + x))
 
     def _bounds_eNu(self, eE):
         """Min/max neutrino energy that can produce a given positron energy."""

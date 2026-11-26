@@ -8,8 +8,10 @@ see https://www.kvi.nl/~loehner/saf_seminar/2010/neutrino-electron-interactions.
 Note that it uses different conventions (e.g. minus signs) from Bahcall et al.!
 """
 
-from math import pi, sqrt, log
+from math import pi
+from numpy import sqrt, log
 from scipy import integrate
+import numpy as np
 
 from sntools.event import Event
 from sntools.interaction_channels import BaseChannel, cherenkov_threshold, emass_threshold
@@ -26,10 +28,13 @@ rho_NC = 1.0126  # numerical factor from Bahcall et al.
 
 _cache = {}  # save time by avoiding repeat calculations
 def spence(n):
-    n = round(n, 6)  # negligible decrease in accuracy to save time & memory
-    if n not in _cache:
-        _cache[n] = integrate.quad(lambda t: log(abs(1 - t)) / t, 0, n)[0]
-    return _cache[n]
+    if np.ndim(n) == 0:
+        n = round(n, 6)  # negligible decrease in accuracy to save time & memory
+        if n not in _cache:
+            _cache[n] = integrate.quad(lambda t: log(abs(1 - t)) / t, 0, n)[0]
+        return _cache[n]
+    else:
+        return np.array([spence(x) for x in np.asarray(n).flat]).reshape(np.shape(n))
 
 
 class Channel(BaseChannel):
@@ -56,8 +61,9 @@ class Channel(BaseChannel):
             eNu: neutrino energy
             eE:  energy of outgoing (detected) particle
         """
-        if eE < self.bounds_eE(eNu)[0] or eE > self.bounds_eE(eNu)[1]:
-            return 0
+        if eNu <= self.bounds_eNu[0]:
+            return 0.0
+        zero_mask = (eE <= self.bounds_eE(eNu)[0]) | (eE >= self.bounds_eE(eNu)[1])
 
         # Appendix A: Radiative Corrections
         L = sqrt(eE**2 - mE**2)
@@ -114,13 +120,18 @@ class Channel(BaseChannel):
         result = 2 * mE * gF**2 / pi * (gL**2 * (1 + alpha / pi * f1)
                                         + gR**2 * ((1 - z)**2 + alpha / pi * f2)
                                         - gR * gL * mE / eNu * z * (1 + alpha / pi * f3))
-        if result < 0:
+        result = np.where(zero_mask, 0, result)
+        if np.any(result < 0):
             if eNu < cherenkov_threshold:
                 # Approximations in f_* may be imprecise at very low energies.
                 # This is below threshold in HK anyway, so we suppress it.
-                result = 0
+                result = np.where(result < 0, 0, result)
             else:
-                raise ValueError(f"Calculated negative cross section for E_nu={eNu}, E_e={eE}. Aborting...")
+                raise ValueError(f"Calculated negative cross section sigma={result} MeV^-2 "
+                                 f"for E_nu={eNu}, E_e={eE}. Aborting...")
+        elif np.any(np.iscomplex(result)):
+            raise ValueError(f"Calculated complex cross section sigma={result} MeV^-2 "
+                             f"for E_nu={eNu}, E_e={eE}. Aborting...")
 
         return result
 

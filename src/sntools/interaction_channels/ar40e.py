@@ -274,4 +274,4 @@ class Channel(BaseChannel):
     
     def _bounds_eNu(self, eE):
         """Min/max neutrino energy that can produce a given positron energy."""
-        return (eE + _EINVIS_MIN_CUT - emass_threshold, self.bounds_eNu[1])
+        return (max(eE + _EINVIS_MIN_CUT - emass_threshold, self.bounds_eNu[0]), self.bounds_eNu[1])

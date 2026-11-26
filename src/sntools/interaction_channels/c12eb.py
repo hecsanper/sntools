@@ -80,22 +80,16 @@ class Channel(BaseChannel):
             eNu: neutrino energy
             eE:  energy of outgoing (detected) particle
         """
-        if abs(self.get_eE(eNu) - eE) > epsilon:
-            # This should never happen, since we set bounds_eE() accordingly above
-            # ... but just in case:
-            return 0
 
         #Polynomial fit: Do not use, since it becomes negative near e_thr.
         #a1, a2, a3 = -106.3, 25.15, 0.3697
         #sigma = 9.55e-46 * (a1 * (eNu - e_thr) + a2 * (eNu - e_thr)**2 + a3 * (eNu - e_thr)**3)
         
-        #Ensure zero cross section below threshold.
-        if eNu < e_thr:
-            return 0
+        zero_mask = (abs(self.get_eE(eNu) - eE) > epsilon) | (eNu < e_thr)
         
         sigma = _sigma_interp(eNu)
         sigma *= (5.067731E10)**2  # convert cm^2 to MeV^-2: http://www.wolframalpha.com/input/?i=cm%2F(hbar+*+c)+in+MeV%5E(-1)
-        return sigma / (2 * epsilon)  # Ensure that integration over eE yields sigma
+        return np.where(zero_mask, 0, sigma / (2 * epsilon))  # Ensure that integration over eE yields sigma
     
     def total_sigma(self, eNu):
         """Return total cross section in MeV^-2.
@@ -103,12 +97,10 @@ class Channel(BaseChannel):
         Input:
             eNu: neutrino energy (in MeV)
         """
-        if eNu < e_thr:
-            return 0
 
         sigma = _sigma_interp(eNu)
         sigma *= (5.067731E10)**2  # convert cm^2 to MeV^-2: http://www.wolframalpha.com/input/?i=cm%2F(hbar+*+c)+in+MeV%5E(-1)
-        return sigma
+        return np.where(eNu < e_thr, 0, sigma)
 
     def dSigma_dCosT(self, eNu, cosT):
         """Return differential cross section in MeV^-2 as a function of the emission angle of the outgoing (detected) particle.
