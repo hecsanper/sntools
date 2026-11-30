@@ -7,13 +7,17 @@ from ._crosssectiontest import CrossSectionTest
 class C12ETest(CrossSectionTest):
     c = c12e.Channel('e')  # ensure we can access interaction channel module as self.c
 
+    cm2_to_MeVm2 = (5.067731E10)**2
+    deriv_factor = 1.0 / (2.0 * c12e.epsilon)
+    conv_factor = deriv_factor * cm2_to_MeVm2
+
     # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
     test_dSigma_dE_values = (
-        (25, 7.662, 3.3139319366555277e-18),
-        (25, 7.6629, 3.3139319366555277e-18),
-        (50, 32.662, 7.669220668928699e-17),
-        (75, 57.662, 4.196362653200819e-16),
-        (100, 82.662, 1.2581902241845584e-15),
+        (20, 20-c12e.e_thr, 0.285e-42 * conv_factor),
+        (30, 30-c12e.e_thr, 5.65e-42 * conv_factor),
+        (50, 50-c12e.e_thr, 59.9e-42 * conv_factor),
+        (70, 70-c12e.e_thr, 247e-42 * conv_factor),
+        (100, 100-c12e.e_thr, 979e-42 * conv_factor),
     )
 
     # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))

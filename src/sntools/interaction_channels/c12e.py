@@ -1,8 +1,8 @@
 """Implementation of nu_e + 12C -> X + e-
 
-Based on arXiv:nucl-th/9903022, Table V. Following arXiv:1204.4231 (eqn. III.1),
-we fit a power series to the tabulated values. Furthermore, we ignore excited
-states of the final nucleus, so that the observed energy is eE = eNu - e_thr.
+Based on arXiv:nucl-th/9903022, Table V. Cross sections are interpolated from
+the tabulated values. Furthermore, we ignore excited states of the final
+nucleus, so that the observed energy is eE = eNu - e_thr.
 
 To determine the the differential cross section dSigma/dE (eNu, eE) from the
 total cross section, we approximate a DiracDelta function with one that is
@@ -10,12 +10,26 @@ total cross section, we approximate a DiracDelta function with one that is
 """
 
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 
 from sntools.event import Event
 from sntools.interaction_channels import BaseChannel, emass_threshold
 
 e_thr = 17.338  # energy threshold of this reaction (arXiv:nucl-th/0001050, p. 7)
 epsilon = 0.001  # for approximating DiracDelta distribution below
+
+#Table V from arXiv:nucl-th/9903022, plus extra entry for e_thr
+#E_nu in MeV, sigma in cm^2.
+_Enu_arr_interp = np.array([
+    e_thr,  20.0,  30.0,  40.0,  50.0,  60.0,  70.0,  80.0,  90.0, 100.0,
+    110.0, 120.0, 130.0, 140.0, 150.0, 160.0, 170.0, 180.0, 190.0, 200.0,
+    210.0, 220.0, 230.0, 240.0, 250.0, 260.0, 270.0, 280.0, 290.0, 300.0])
+_sigma_arr_interp = 1e-42*np.array([
+    0.000, 0.285,  5.65,  22.3,  59.9, 131.0, 247.0, 421.0, 663.0, 979.0,
+    1370., 1850., 2410., 3060., 3790., 4610., 5510., 6490., 7540., 8660.,
+    9840.,1.11e4,1.23e4,1.36e4,1.50e4,1.63e4,1.76e4,1.90e4,2.03e4,2.16e4])
+
+_sigma_interp = PchipInterpolator(_Enu_arr_interp, _sigma_arr_interp, extrapolate=False)
 
 # List of neutrino flavors ("e", "eb", "x", "xb") that interact in this channel.
 possible_flavors = ["e"]
@@ -68,8 +82,11 @@ class Channel(BaseChannel):
         """
         zero_mask = (abs(self.get_eE(eNu) - eE) > epsilon) | (eNu < e_thr)
         
-        a1, a2, a3 = 10.164, -0.4666, 0.0546
-        sigma = 3.439e-44 * (a1 * (eNu - e_thr) + a2 * (eNu - e_thr)**2 + a3 * (eNu - e_thr)**3)
+        # Polynomial fit: use tabulated cross sections instead.
+        # a1, a2, a3 = 10.164, -0.4666, 0.0546
+        # sigma = 3.439e-44 * (a1 * (eNu - e_thr) + a2 * (eNu - e_thr)**2 + a3 * (eNu - e_thr)**3)
+
+        sigma = _sigma_interp(eNu)
         sigma *= (5.067731E10)**2  # convert cm^2 to MeV^-2: http://www.wolframalpha.com/input/?i=cm%2F(hbar+*+c)+in+MeV%5E(-1)
         # Ensure that integration over eE yields sigma
         return np.where(zero_mask, 0, sigma / (2 * epsilon))
@@ -80,8 +97,11 @@ class Channel(BaseChannel):
         Input:
             eNu: neutrino energy (in MeV)
         """
-        a1, a2, a3 = 10.164, -0.4666, 0.0546
-        sigma = 3.439e-44 * (a1 * (eNu - e_thr) + a2 * (eNu - e_thr)**2 + a3 * (eNu - e_thr)**3)
+        # Polynomial fit: use tabulated cross sections instead.
+        # a1, a2, a3 = 10.164, -0.4666, 0.0546
+        # sigma = 3.439e-44 * (a1 * (eNu - e_thr) + a2 * (eNu - e_thr)**2 + a3 * (eNu - e_thr)**3)
+
+        sigma = _sigma_interp(eNu)
         sigma *= (5.067731E10)**2  # convert cm^2 to MeV^-2: http://www.wolframalpha.com/input/?i=cm%2F(hbar+*+c)+in+MeV%5E(-1)
         return np.where(eNu < e_thr, 0, sigma)
 
