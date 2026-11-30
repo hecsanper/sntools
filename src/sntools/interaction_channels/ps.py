@@ -45,7 +45,7 @@ class Channel(BaseChannel):
         return evt
     
     def dSigma_dE(self, eNu, eE):
-        """Return differential cross section in MeV^-2.
+        """Return differential cross section in MeV^-3.
 
         Inputs:
             eNu: neutrino energy

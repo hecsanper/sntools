@@ -60,9 +60,12 @@ class Channel(BaseChannel):
             list with minimum & maximum allowed energy of outgoing (detected) particle
         """
         # smallest eE is at largest (allowed) excitation energy
+        eMin = None
         for g in range(1, 5):
             if eNu >= fit_parameters[g][0] + cherenkov_threshold:
                 eMin = eNu - fit_parameters[g][0] - epsilon
+        if eMin is None:
+            raise ValueError(f"eNu={eNu} is below threshold for all excitation levels")
 
         # largest eE is at smallest excitation energy
         eMax = eNu - fit_parameters[1][0] + epsilon
@@ -88,7 +91,13 @@ class Channel(BaseChannel):
                 sigma = self.partial_dSigma_dE(eNu, eE, g)
                 allowed.append([eE, sigma])
         if level is not None:
-            return None  # level was specified but not allowed for this eNu
+            if level not in [1, 2, 3, 4]:
+                raise ValueError(f"Invalid level={level}. Must be 1, 2, 3 or 4.")
+            else:
+                return None  # level was specified but not allowed for this eNu.
+        #If allowed is empty, raise an error.
+        if not allowed:
+            raise ValueError(f"eNu={eNu} is below threshold for all excitation levels")
         # choose from allowed eE with probability proportional to partial cross-section
         sigma_max = max([sigma for _, sigma in allowed])
         while True:
@@ -115,19 +124,18 @@ class Channel(BaseChannel):
         eG, a, b, c = fit_parameters[g]
         
         if eNu < eG + cherenkov_threshold:
-            return np.zeros_like(eE)
-    
+            return np.zeros_like(eE, dtype=float)
+        
+        sigma = self.partial_total_sigma(eNu, g)
         zero_mask = abs(eNu - eE - eG) > epsilon
-
-        d = log10(eNu**0.25 - eG**0.25)
-        log_sigma = a + b * d + c * d**2
-        return np.where(zero_mask, 0, 10**log_sigma)
+        return np.where(zero_mask, 0.0, sigma)
     
     def partial_total_sigma(self, eNu, g):  # eq. (4) of arXiv:1809.08398
+        """Return partial total cross section in cm^2 for a given excitation energy."""
         eG, a, b, c = fit_parameters[g]
 
         if eNu < eG + cherenkov_threshold:
-            return 0
+            return 0.0
 
         d = log10(eNu**0.25 - eG**0.25)
         log_sigma = a + b * d + c * d**2
@@ -147,7 +155,7 @@ class Channel(BaseChannel):
         return sigma
 
     def dSigma_dCosT(self, eNu, cosT):
-        """Return differential cross section in MeV^-2 as a function of the emission angle of the outgoing (detected) particle.
+        """Return dimensionless differential cross section as a function of the emission angle of the outgoing (detected) particle.
 
         Input:
             eNu:  neutrino energy (MeV)
@@ -168,7 +176,7 @@ class Channel(BaseChannel):
         # values of eE where dSigma_dE(eNu, eE) has a discontinuity, to increase accuracy
         p = []
         for g in range(1, 5):
-            if eNu > fit_parameters[g][0] + epsilon:
+            if eNu >= fit_parameters[g][0] + cherenkov_threshold:
                 p.append(eNu - fit_parameters[g][0] - epsilon)
                 p.append(eNu - fit_parameters[g][0] + epsilon)
 
