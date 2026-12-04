@@ -10,7 +10,7 @@ Note that it uses different conventions (e.g. minus signs) from Bahcall et al.!
 
 from math import pi
 from numpy import sqrt, log
-from scipy import integrate
+from scipy.special import spence as scipy_spence
 import numpy as np
 
 from sntools.event import Event
@@ -26,15 +26,9 @@ mE = 0.5109989  # electron mass (MeV)
 gF = 1.16637e-11  # Fermi coupling constant
 rho_NC = 1.0126  # numerical factor from Bahcall et al.
 
-_cache = {}  # save time by avoiding repeat calculations
 def spence(n):
-    if np.ndim(n) == 0:
-        n = round(n, 6)  # negligible decrease in accuracy to save time & memory
-        if n not in _cache:
-            _cache[n] = integrate.quad(lambda t: log(abs(1 - t)) / t, 0, n)[0]
-        return _cache[n]
-    else:
-        return np.array([spence(x) for x in np.asarray(n).flat]).reshape(np.shape(n))
+    """Return the signed dilogarithm used in the radiative corrections."""
+    return -scipy_spence(1 - np.asarray(n))
 
 
 class Channel(BaseChannel):
@@ -63,7 +57,13 @@ class Channel(BaseChannel):
         """
         if eNu <= self.bounds_eNu[0]:
             return 0.0
-        zero_mask = (eE <= self.bounds_eE(eNu)[0]) | (eE >= self.bounds_eE(eNu)[1])
+        eE = np.asarray(eE)
+        eE_min, eE_max = self.bounds_eE(eNu)
+        evaluate = ~((eE <= eE_min) | (eE >= eE_max))
+        cross_section = np.zeros(eE.shape)
+        if not np.any(evaluate):
+            return cross_section
+        eE = eE[evaluate]
 
         # Appendix A: Radiative Corrections
         L = sqrt(eE**2 - mE**2)
@@ -120,20 +120,24 @@ class Channel(BaseChannel):
         result = 2 * mE * gF**2 / pi * (gL**2 * (1 + alpha / pi * f1)
                                         + gR**2 * ((1 - z)**2 + alpha / pi * f2)
                                         - gR * gL * mE / eNu * z * (1 + alpha / pi * f3))
-        result = np.where(zero_mask, 0, result)
+        invalid = ~np.isfinite(result)
+        if np.any(invalid):
+            raise ValueError(f"Calculated non-finite differential cross section {result[invalid]} MeV^-3 "
+                             f"for E_nu={eNu}, E_e={eE[invalid]}. Aborting...")
+        if np.any(np.iscomplex(result)):
+            raise ValueError(f"Calculated complex cross section sigma={result} MeV^-3 "
+                             f"for E_nu={eNu}, E_e={eE}. Aborting...")
         if np.any(result < 0):
             if eNu < cherenkov_threshold:
                 # Approximations in f_* may be imprecise at very low energies.
                 # This is below threshold in HK anyway, so we suppress it.
                 result = np.where(result < 0, 0, result)
             else:
-                raise ValueError(f"Calculated negative cross section sigma={result} MeV^-2 "
+                raise ValueError(f"Calculated negative cross section sigma={result} MeV^-3 "
                                  f"for E_nu={eNu}, E_e={eE}. Aborting...")
-        elif np.any(np.iscomplex(result)):
-            raise ValueError(f"Calculated complex cross section sigma={result} MeV^-2 "
-                             f"for E_nu={eNu}, E_e={eE}. Aborting...")
 
-        return result
+        cross_section[evaluate] = result
+        return cross_section
 
     def get_eE(self, eNu, cosT):
         """Return energy of scattered electron (in MeV).

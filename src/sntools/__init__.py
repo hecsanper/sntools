@@ -58,7 +58,7 @@ def setup():
     with open('outfile.kin', 'r') as f:
         output_sha = hashlib.sha256(f.read().encode('utf-8')).hexdigest()
 
-    test_sha = "6a83b302f25e4693bcfa9047876af5a043360b43af0459c26952f78a0127371e"
+    test_sha = "e44bcb46f3fcafd16a4d31cf0128b82af242da2d3dbf6ade2b610302d6f9e72c"
     if output_sha == test_sha:
         tryprint(u"\u2705", "[SUCCESS]")
         print("Everything seems to work fine. Enjoy using sntools!")
