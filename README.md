@@ -21,7 +21,7 @@ The fork makes improvements in efficiency that make the event generation much fa
 
 ## Getting Started
 ### Installation Instructions
-First, make sure you have Python 3.9 or higher installed on your computer.
+First, make sure you have Python 3.10 or higher installed on your computer.
 Then, in a terminal, run
 ```
 pip install sntools
