@@ -67,7 +67,7 @@ class Channel(BaseChannel):
 
         result = np.where(zero_mask, 0, result)
 
-        if np.any(result) < 0:
+        if np.any(result < 0):
             raise ValueError(f"Calculated negative cross section for E_nu={eNu}, E_e={eE}. Aborting...")
         
         return result

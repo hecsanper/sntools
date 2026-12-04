@@ -1,67 +1,56 @@
 import unittest
+from math import sqrt
+
+import numpy as np
 
 from sntools.interaction_channels import ibd
-from ._crosssectiontest import CrossSectionTest
+
+from ._crosssectiontest import assert_rate, integrate_rate
 
 
-class IBDTest(CrossSectionTest):
-    c = ibd.Channel('eb')  # ensure we can access interaction channel module as self.c
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_values = (
-        (3, 1.7, 6.597590600586344e-20),
-        (20, 18.0, 9.756791751947533e-20),
-        (20, 18.4, 9.686960987505651e-20),
-        (50, 48.7, 1.003350542600863e-19),
-        (100, 97.0, 9.302012628854371e-20),
-    )
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_edgecases_values = (
-        (ibd.eThr - 1e-6, ibd.mE, 0),  # eNu too small
-        (20, 17.841, 0),  # eE too small
-        (20, 18.706, 0),  # eE too large
-    )
-
-    # iterable with tuples (eNu, cosT, dSigma_dE(eNu, cosT))
-    test_dSigma_dCosT_values = (
-        (3, -0.50, 3.520263968746167e-22),
-        (3, 0.00, 3.381936718733454e-22),
-        (3, 0.50, 3.242202950723807e-22),
-        (20, -0.99, 3.583761750083326e-20),
-        (20, 0.00, 3.705455845604023e-20),
-        (20, 0.99, 3.852469055868431e-20),
-        (50, -0.50, 1.736535165001988e-19),
-        (50, 0.00, 1.970150743424877e-19),
-        (50, 0.50, 2.255441012065604e-19),
-    )
-
-    # iterable with tuples (eNu, cosT, get_eE(eNu, cosT))
-    test_get_eE_values = (
-        (3, -0.50, 1.6979103666324273),
-        (3, 0.00, 1.700490693779404),
-        (3, 0.50, 1.7030796578148266),
-        (20, -0.99, 17.944888098364295),
-        (20, 0.00, 18.31551834516354),
-        (20, 0.99, 18.701794009695444),
-        (50, -0.50, 45.100902584113804),
-        (50, 0.00, 46.24173207227394),
-        (50, 0.50, 47.44178162206098),
-    )
-
-    # iterable with tuples (eNu, bounds_eE(eNu)[0], bounds_eE(eNu)[1])
-    test_bounds_eE_values = (
-        (3, 1.695338635167926, 1.705677300207871),
-        (20, 17.941220926704954, 18.70577898514169),
-        (50, 44.01501537362355, 48.70578493879961),
-    )
-
-    # value of bounds_eNu[0]
-    test_bounds_eNu_minvalue = 1.8060455572837861
+def assert_event_conservation(test, event):
+    e_nu = event.incoming_particles[0][1]
+    proton_energy = event.incoming_particles[1][1]
+    lepton, neutron = event.outgoing_particles
+    test.assertAlmostEqual(e_nu + proton_energy, lepton[1] + neutron[1], places=8)
+    momenta = []
+    for particle, mass in ((lepton, ibd.mE), (neutron, ibd.mN)):
+        direction = np.asarray(particle[2:])
+        test.assertAlmostEqual(np.linalg.norm(direction), 1)
+        energy = particle[1]
+        momenta.append(sqrt((energy - mass) * (energy + mass)) * direction)
+    np.testing.assert_allclose(momenta[0] + momenta[1], [0, 0, e_nu], rtol=0, atol=1e-8)
 
 
-# ensure that unittest doesn't run tests in the base class, via https://stackoverflow.com/a/22836015
-del CrossSectionTest
+class IBDTest(unittest.TestCase):
+    def setUp(self):
+        self.channel = ibd.Channel("eb")
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_threshold_from_invariant_mass(self):
+        # At threshold the final particles are at rest in the CM frame.
+        mass_sum = ibd.mN + ibd.mE
+        mass_difference = mass_sum - ibd.mP
+        expected = mass_difference * (mass_sum + ibd.mP) / (2 * ibd.mP)
+        self.assertAlmostEqual(self.channel.bounds_eNu[0], expected)
+        self.assertEqual(self.channel.dSigma_dE(expected - 0.001, ibd.mE), 0)
+
+    def test_energy_support_and_angular_integral(self):
+        for e_nu in (3, 20, 50):
+            with self.subTest(e_nu=e_nu):
+                lo, hi = self.channel.bounds_eE(e_nu)
+                self.assertAlmostEqual(lo, self.channel.get_eE(e_nu, -1), places=8)
+                self.assertAlmostEqual(hi, self.channel.get_eE(e_nu, 1), places=8)
+                self.assertEqual(self.channel.dSigma_dE(e_nu, lo - 0.01), 0)
+                self.assertEqual(self.channel.dSigma_dE(e_nu, hi + 0.01), 0)
+                energy_rate = integrate_rate(lambda e_e: self.channel.dSigma_dE(e_nu, e_e), lo, hi)
+                angle_rate = integrate_rate(
+                    lambda cos_t: self.channel.dSigma_dCosT(e_nu, cos_t), -1, 1
+                )
+                self.assertGreater(energy_rate, 0)
+                assert_rate(self, angle_rate, energy_rate, rtol=1e-6)
+
+    def test_event_conservation(self):
+        for e_nu in (3, 20, 50):
+            with self.subTest(e_nu=e_nu):
+                event = self.channel.generate_event(e_nu, 0.8, 0, 0.6)
+                assert_event_conservation(self, event)

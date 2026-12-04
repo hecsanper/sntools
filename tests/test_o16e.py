@@ -1,63 +1,73 @@
 import unittest
+from unittest.mock import patch
 
-from sntools.interaction_channels import o16e
-from ._crosssectiontest import CrossSectionTest
+from sntools.interaction_channels import cherenkov_threshold, o16e, o16eb
 
+from ._crosssectiontest import CM2_TO_MEV2, assert_line, assert_rate, integrate_rate
 
-class O16ETest(CrossSectionTest):
-    c = o16e.Channel('e')  # ensure we can access interaction channel module as self.c
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_values = (
-        (25, 9.79, 3.851148525797014e-19),
-        (25, 9.7909, 3.851148525797014e-19),
-        (50, 34.79, 2.081988997028917e-17),
-        (50, 27.53, 3.337300789732481e-17),
-        (50, 24.49, 4.0646617371610224e-18),
-        (50, 20.65, 1.809041245560864e-17),
-        (75, 52.53, 2.0549061427325933e-16),
-        (75, 49.49, 4.5100346438456647e-17),
-        (100, 84.79, 2.9736990956760937e-16),
-        (100, 70.65, 4.3495907530083017e-16),
-    )
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_edgecases_values = (
-        (15.20, 0, 0),  # eNu too small
-        (40, 10.6489, 0),  # eE too small
-        (40, 24.7911, 0),  # eE too large
-    )
-
-    # iterable with tuples (eNu, cosT, dSigma_dE(eNu, cosT))
-    test_dSigma_dCosT_values = (
-        (20, -0.99, 1.3303518123667377),
-        (20, 0.00, 1.0),
-        (20, 0.99, 0.6696481876332623),
-        (50, -0.50, 1.3538353601496727),
-        (50, 0.00, 1.0),
-        (50, 0.50, 0.6461646398503273),
-    )
-
-    # iterable with tuples (eNu, cosT, get_eE(eNu, cosT))
-    test_get_eE_values = (
-        (20, -0.99, 4.79),
-        (20, 0.00, 4.79),
-        (20, 0.99, 4.79),
-        # testing higher energies is more complicated, since there are multiple possible return values
-    )
-
-    # iterable with tuples (eNu, bounds_eE(eNu)[0], bounds_eE(eNu)[1])
-    test_bounds_eE_values = (
-        (20, 4.789, 4.791),
-        (50, 20.649, 34.791),
-    )
-
-    # value of bounds_eNu[0]
-    test_bounds_eNu_minvalue = 15.98
+# Group energies (MeV) from Table 4 and group rates (10^-41 cm^2)
+# from Table 3 of https://arxiv.org/abs/1809.08398.
+OXYGEN_CHANNELS = (
+    (o16e, "e", (15.21, 22.47, 25.51, 29.35), (
+        (50, (1.70, 2.70, 0.330, 1.36)),
+        (60, (3.82, 6.78, 1.11, 3.92)),
+    )),
+    (o16eb, "eb", (11.23, 18.50, 21.54, 25.38), (
+        (50, (1.09, 1.32, 0.745, 0.755)),
+        (60, (2.03, 2.75, 1.68, 1.76)),
+    )),
+)
 
 
-# ensure that unittest doesn't run tests in the base class, via https://stackoverflow.com/a/22836015
-del CrossSectionTest
+class OxygenChargedCurrentTest(unittest.TestCase):
+    def test_group_areas_against_shell_model(self):
+        # Eq. 4 is a fit to Table 3. At these energies the published
+        # coefficients differ from the table by up to about 13%.
+        for module, flavor, excitation, rows in OXYGEN_CHANNELS:
+            channel = module.Channel(flavor)
+            for e_nu, rates in rows:
+                for group, (loss, rate) in enumerate(zip(excitation, rates), 1):
+                    with self.subTest(flavor=flavor, e_nu=e_nu, group=group):
+                        center = e_nu - loss
+                        self.assertAlmostEqual(channel.get_eE(e_nu, level=group), center)
+                        assert_line(
+                            self, channel, e_nu, center, module.epsilon,
+                            rate * 1e-41 * CM2_TO_MEV2, rtol=0.15,
+                        )
+                area = integrate_rate(
+                    lambda e_e: channel.dSigma_dE(e_nu, e_e),
+                    *channel.bounds_eE(e_nu),
+                    points=channel._opts(e_nu)["points"],
+                )
+                assert_rate(self, channel.total_sigma(e_nu), area, rtol=1e-6)
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_group_thresholds_and_sampling(self):
+        for module, flavor, excitation, _ in OXYGEN_CHANNELS:
+            channel = module.Channel(flavor)
+            self.assertAlmostEqual(channel.bounds_eNu[0], excitation[0] + cherenkov_threshold)
+            for group, loss in enumerate(excitation, 1):
+                with self.subTest(flavor=flavor, group=group):
+                    threshold = loss + cherenkov_threshold
+                    below, above = threshold - 0.01, threshold + 0.01
+                    self.assertEqual(channel.dSigma_dE(below, below - loss), 0)
+                    self.assertIsNone(channel.get_eE(below, level=group))
+                    self.assertGreater(channel.dSigma_dE(above, above - loss), 0)
+                    # Propose the newly allowed group and force acceptance.
+                    with patch.object(module.random, "choice", side_effect=lambda rows: rows[-1]):
+                        with patch.object(module.random, "random", side_effect=[0]):
+                            self.assertAlmostEqual(channel.get_eE(above), above - loss)
+
+    def test_angular_weight(self):
+        for module, flavor, excitation, _ in OXYGEN_CHANNELS:
+            channel = module.Channel(flavor)
+            # Eq. B7 of arXiv:hep-ph/0307050 approaches a slope of -1/3
+            # when the fourth-power energy term vanishes.
+            origin = 15 if flavor == "e" else excitation[0]
+            e_nu = 50
+            x = ((e_nu - origin) / 25)**4
+            slope = (1 + x) / (3 + x)
+            with self.subTest(flavor=flavor):
+                for cosine in (-0.75, 0, 0.75):
+                    self.assertAlmostEqual(channel.dSigma_dCosT(e_nu, cosine), 1 - slope * cosine)
+                for cosine in (-1.01, 1.01):
+                    self.assertEqual(channel.dSigma_dCosT(e_nu, cosine), 0)

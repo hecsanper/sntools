@@ -1,62 +1,46 @@
 import unittest
 
-from sntools.interaction_channels import c12e
-from ._crosssectiontest import CrossSectionTest
+from sntools.interaction_channels import c12e, c12eb, emass_threshold
+
+from ._crosssectiontest import CM2_TO_MEV2, assert_isotropic, assert_line, assert_rate
+
+# Table V of https://arxiv.org/abs/nucl-th/9903022, in 10^-42 cm^2.
+ELECTRON_RATES = ((20, 0.285), (30, 5.65), (50, 59.9), (70, 247), (100, 979))
+POSITRON_RATES = ((20, 0.800), (50, 41.4), (70, 130), (100, 386))
+
+# Reaction energy offsets from arXiv:nucl-th/0001050 and arXiv:1507.05613.
+CARBON_CHANNELS = (
+    (c12e, "e", 17.338, ELECTRON_RATES),
+    (c12eb, "eb", 14.39, POSITRON_RATES),
+)
 
 
-class C12ETest(CrossSectionTest):
-    c = c12e.Channel('e')  # ensure we can access interaction channel module as self.c
+class CarbonChargedCurrentTest(unittest.TestCase):
+    def test_published_totals_and_line_areas(self):
+        for module, flavor, threshold, rows in CARBON_CHANNELS:
+            channel = module.Channel(flavor)
+            for e_nu, sigma in rows:
+                with self.subTest(flavor=flavor, e_nu=e_nu):
+                    expected = sigma * 1e-42 * CM2_TO_MEV2
+                    center = e_nu - threshold + emass_threshold
+                    self.assertAlmostEqual(channel.get_eE(e_nu), center)
+                    assert_rate(self, channel.total_sigma(e_nu), expected, rtol=1e-6)
+                    assert_line(self, channel, e_nu, center, module.epsilon, expected)
 
-    cm2_to_MeVm2 = (5.067731E10)**2
-    deriv_factor = 1.0 / (2.0 * c12e.epsilon)
-    conv_factor = deriv_factor * cm2_to_MeVm2
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_values = (
-        (20, 20-c12e.e_thr, 0.285e-42 * conv_factor),
-        (30, 30-c12e.e_thr, 5.65e-42 * conv_factor),
-        (50, 50-c12e.e_thr, 59.9e-42 * conv_factor),
-        (70, 70-c12e.e_thr, 247e-42 * conv_factor),
-        (100, 100-c12e.e_thr, 979e-42 * conv_factor),
-    )
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_edgecases_values = (
-        (17.337, 0, 0),  # eNu too small
-        (25, 7.6609, 0),  # eE too small
-        (25, 7.6631, 0),  # eE too large
-    )
-
-    # iterable with tuples (eNu, cosT, dSigma_dE(eNu, cosT))
-    test_dSigma_dCosT_values = (
-        (20, -0.99, 0.5),
-        (20, 0.00, 0.5),
-        (20, 0.99, 0.5),
-        (50, -0.50, 0.5),
-        (50, 0.00, 0.5),
-        (50, 0.50, 0.5),
-    )
-
-    # iterable with tuples (eNu, cosT, get_eE(eNu, cosT))
-    test_get_eE_values = (
-        (20, -0.99, 2.662),
-        (20, 0.00, 2.662),
-        (20, 0.99, 2.662),
-        # testing higher energies is more complicated, since there are multiple possible return values
-    )
-
-    # iterable with tuples (eNu, bounds_eE(eNu)[0], bounds_eE(eNu)[1])
-    test_bounds_eE_values = (
-        (20, 2.661, 2.663),
-        (50, 32.661, 32.663),
-    )
-
-    # value of bounds_eNu[0]
-    test_bounds_eNu_minvalue = 18.108
-
-
-# ensure that unittest doesn't run tests in the base class, via https://stackoverflow.com/a/22836015
-del CrossSectionTest
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_threshold_interpolation_and_isotropy(self):
+        for module, flavor, threshold, rows in CARBON_CHANNELS:
+            with self.subTest(flavor=flavor):
+                channel = module.Channel(flavor)
+                self.assertAlmostEqual(channel.bounds_eNu[0], threshold)
+                self.assertEqual(channel.total_sigma(threshold - 0.01), 0)
+                self.assertEqual(
+                    channel.dSigma_dE(threshold - 0.01, emass_threshold - 0.01), 0
+                )
+                self.assertEqual(channel.total_sigma(threshold), 0)
+                # The shape-preserving interpolant must rise between threshold
+                # and the first positive table knot.
+                first_knot = rows[0][0]
+                midpoint = (threshold + first_knot) / 2
+                self.assertGreater(channel.total_sigma(midpoint), 0)
+                self.assertLess(channel.total_sigma(midpoint), channel.total_sigma(first_knot))
+                assert_isotropic(self, channel, first_knot)

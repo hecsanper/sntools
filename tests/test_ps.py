@@ -1,67 +1,61 @@
-# coding=utf-8
 import unittest
+from math import pi
 
 from sntools.interaction_channels import ps
-from ._crosssectiontest import CrossSectionTest
+
+from ._crosssectiontest import assert_rate, integrate_rate
 
 
-class PSTest(CrossSectionTest):
-    c = ps.Channel('e')  # ensure we can access interaction channel module as self.c
+class ProtonScatteringTest(unittest.TestCase):
+    def test_integrated_recoil_polynomial(self):
+        # Integrate the Beacom, Farr & Vogel recoil spectrum analytically
+        # (arXiv:hep-ph/0205220), with this channel's constant couplings.
+        mass, vector, axial = ps.mP, ps.cV, ps.cA_0
+        for e_nu in (5, 25, 60):
+            endpoint = 2 * e_nu**2 / (mass + 2 * e_nu)
+            z_max = endpoint / e_nu
+            for flavor, sign in (("e", 1), ("x", 1), ("eb", -1), ("xb", -1)):
+                with self.subTest(e_nu=e_nu, flavor=flavor):
+                    channel = ps.Channel(flavor)
+                    left, right = vector + sign * axial, vector - sign * axial
+                    expected = ps.gF**2 * mass * endpoint / (2 * pi) * (
+                        left**2 + right**2 * (1 - z_max + z_max**2 / 3)
+                        - left * right * mass * endpoint / (2 * e_nu**2)
+                    )
+                    lo, hi = channel.bounds_eE(e_nu)
+                    self.assertAlmostEqual(lo, mass)
+                    self.assertAlmostEqual(hi - mass, endpoint)
+                    actual = integrate_rate(lambda e_p: channel.dSigma_dE(e_nu, e_p), lo, hi)
+                    assert_rate(self, actual, expected, rtol=1e-6)
+                    self.assertEqual(channel.dSigma_dE(e_nu, lo - endpoint / 2), 0)
+                    self.assertEqual(channel.dSigma_dE(e_nu, hi + endpoint / 2), 0)
 
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_values = (
-        (3, 938.29, 3.94862488664774e-20),
-        (20, 938.5, 2.5754728840458534e-20),
-        (20, 939, 3.7268427887733035e-20),
-        (50, 943, 3.6951686796684256e-20),
-        (100, 955, 3.370004553363625e-20),
-    )
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_edgecases_values = (
-        (20, c.eE_min - 1e-6, 0),  # eE too small
-        (20, 20.259, 0),  # eE too large
-    )
-
-    # iterable with tuples (eNu, cosT, dSigma_dE(eNu, cosT))
-    test_dSigma_dCosT_values = (
-        (3, -0.50, 0.0),
-        (3, 0.00, 0.0),
-        (3, 0.50, 4.907277090752708e-22),
-        (20, -0.99, 0.0),
-        (20, 0.00, 0.0),
-        (20, 0.99, 0.0), 
-        (50, -0.50, 0.0),
-        (50, 0.00, 0.0),
-        (50, 0.50, 1.3389448150874471e-19),
-    )
-
-    # iterable with tuples (eNu, cosT, get_eE(eNu, cosT))
-    test_get_eE_values = (
-        (3, -0.50, 938.2768460503567),
-        (3, 0.00, 938.27205),
-        (3, 0.50, 938.2768460503567),
-        (20, -0.99, 939.1077138141358),
-        (20, 0.00, 938.27205),
-        (20, 0.99, 939.1077138141358),
-        (50, -0.50, 939.6042862101696),
-        (50, 0.00, 938.27205),
-        (50, 0.50, 939.6042862101696),
-    )
-
-    # iterable with tuples (eNu, bounds_eE(eNu)[0], bounds_eE(eNu)[1])
-    test_bounds_eE_values = (
-        (3, 938.27205, 938.2911123030725),
-        (20, 938.27205, 939.0898184315932),
-        (50, 938.27205, 943.087743536198),
-    )
-
-    # value of bounds_eNu[0]
-    test_bounds_eNu_minvalue = 0.0
-
-
-# ensure that unittest doesn't run tests in the base class, via https://stackoverflow.com/a/22836015
-del CrossSectionTest
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_leading_order_recoil_and_angular_jacobian(self):
+        channel = ps.Channel("e")
+        self.assertEqual(channel.dSigma_dE(0, ps.mP), 0)
+        for e_nu in (5, 25, 60):
+            with self.subTest(e_nu=e_nu):
+                mass = ps.mP
+                ratio = e_nu / mass
+                self.assertEqual(channel.dSigma_dCosT(e_nu, -0.5), 0)
+                for cosine in (0.25, 0.65):
+                    exact = 2 * mass * (ratio * cosine)**2 / (
+                        (1 + ratio)**2 - (ratio * cosine)**2
+                    )
+                    recoil = channel.get_eE(e_nu, cosine) - mass
+                    # Dropping recoil terms in the denominator overestimates T
+                    # by at most (1 + E_nu/m_p)^2 - 1 in relative terms.
+                    self.assertGreaterEqual(recoil, exact)
+                    assert_rate(self, recoil, exact, rtol=2 * ratio + ratio**2)
+                # Compare areas strictly within the range where the approximate
+                # angle-to-energy map lies inside the exact recoil support.
+                lo, hi = 0.25, 0.65
+                energy_rate = integrate_rate(
+                    lambda e_p: channel.dSigma_dE(e_nu, e_p),
+                    channel.get_eE(e_nu, lo), channel.get_eE(e_nu, hi),
+                )
+                angle_rate = integrate_rate(
+                    lambda cos_t: channel.dSigma_dCosT(e_nu, cos_t), lo, hi
+                )
+                self.assertGreater(energy_rate, 0)
+                assert_rate(self, angle_rate, energy_rate, rtol=1e-6)

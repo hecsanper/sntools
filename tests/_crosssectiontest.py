@@ -1,59 +1,40 @@
-"""
-CrossSectionTest
+"""Shared numerical checks for channel tests."""
 
-Base class for implementing tests for interaction channels.
-Separate implementations for each channel must define numerical test
-values as described in the comments above each test below.
-"""
+from math import isclose
 
-import unittest
+from scipy.integrate import quad
 
-# TODO: add test for `generate_event(eNu, direction)`
+# 1 cm in natural units, from hbar*c = 197.3269804 MeV fm.
+CM2_TO_MEV2 = (1e13 / 197.3269804)**2
 
 
-class CrossSectionTest(unittest.TestCase):
-    # In child class, define `c` as the imported module of that channel's
-    # cross-section so we can use `self.c` here.
+def integrate_rate(function, lo, hi, *, points=None):
+    """Integrate a small cross section with a relative error target."""
+    limit = 50 if points is None else len(points) + 50
+    return quad(function, lo, hi, points=points, epsabs=0, epsrel=1e-6, limit=limit)[0]
 
-    # In child class, define `test_dSigma_dE_values` with cross-sections
-    # for some typical values of eNu, eE to run this test.
-    def test_dSigma_dE(self):
-        for (eNu, eE, result) in self.test_dSigma_dE_values:
-            self.assertAlmostEqual(self.c.dSigma_dE(eNu, eE), result, delta=1e-6 * result)
 
-    # In child class, define `test_dSigma_dE_edgecases_values` with
-    # cross-sections for some typical values of eNu, eE to run this test.
-    def test_dSigma_dE_edgecases(self):
-        for (eNu, eE, result) in self.test_dSigma_dE_edgecases_values:
-            self.assertEqual(self.c.dSigma_dE(eNu, eE), result)  # eE too small
+def assert_rate(test, actual, expected, *, rtol):
+    test.assertTrue(
+        isclose(actual, expected, rel_tol=rtol),
+        f"rate {actual:.8g} differs from {expected:.8g} by more than {rtol:.2%}",
+    )
 
-    # In child class, define `test_dSigma_dCosT_values` with
-    # cross-sections for some typical values of eNu, cosT to run this test.
-    def test_dSigma_dCosT(self):
-        for (eNu, cosT, result) in self.test_dSigma_dCosT_values:
-            self.assertAlmostEqual(self.c.dSigma_dCosT(eNu, cosT), result, delta=1e-6 * result)
 
-    # Untypical values for cosT are independent of interaction channel.
-    # This test runs automatically without defining values in child class.
-    def test_dSigma_dCosT_edgecases(self):
-        self.assertEqual(self.c.dSigma_dCosT(20, 1.01), 0)
-        self.assertEqual(self.c.dSigma_dCosT(20, -1.01), 0)
+def assert_line(test, channel, e_nu, center, half_width, expected, *, rtol=1e-6):
+    """Check the area and support of an isolated rectangular energy line."""
+    spectrum = lambda energy: channel.dSigma_dE(e_nu, energy)
+    area = integrate_rate(spectrum, center - half_width, center + half_width)
+    assert_rate(test, area, expected, rtol=rtol)
+    for sign in (-1, 1):
+        inside = center + sign * half_width / 2
+        outside = center + sign * 2 * half_width
+        assert_rate(test, spectrum(inside), expected / (2 * half_width), rtol=rtol)
+        test.assertEqual(spectrum(outside), 0)
 
-    # In child class, define `test_get_eE_values` with
-    # eE for some typical values of eNu, cosT to run this test.
-    def test_get_eE(self):
-        for (eNu, cosT, result) in self.test_get_eE_values:
-            self.assertAlmostEqual(self.c.get_eE(eNu, cosT), result)
 
-    # In child class, define `test_bounds_eE_values` with min/max
-    # values of eE for some typical values of eNu to run this test.
-    def test_bounds_eE(self):
-        for (eNu, eE_min, eE_max) in self.test_bounds_eE_values:
-            self.assertAlmostEqual(self.c.bounds_eE(eNu)[0], eE_min)
-            self.assertAlmostEqual(self.c.bounds_eE(eNu)[1], eE_max)
-
-    # In child class, define `test_bounds_eNu_minvalue` as the minimum
-    # value of eNu to run this test.
-    def test_bounds_eNu(self):
-        self.assertAlmostEqual(self.c.bounds_eNu[0], self.test_bounds_eNu_minvalue)
-        self.assertEqual(self.c.bounds_eNu[1], 100)
+def assert_isotropic(test, channel, e_nu):
+    for cosine in (-1, -0.5, 0, 0.5, 1):
+        test.assertAlmostEqual(channel.dSigma_dCosT(e_nu, cosine), 0.5)
+    for cosine in (-1.01, 1.01):
+        test.assertEqual(channel.dSigma_dCosT(e_nu, cosine), 0)

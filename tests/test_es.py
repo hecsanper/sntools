@@ -1,68 +1,54 @@
-# coding=utf-8
 import unittest
+from math import sqrt
 
 from sntools.interaction_channels import es
-from ._crosssectiontest import CrossSectionTest
+
+from ._crosssectiontest import CM2_TO_MEV2, assert_rate, integrate_rate
 
 
-class ESTest(CrossSectionTest):
-    c = es.Channel('e')  # ensure we can access interaction channel module as self.c
+class ElectronScatteringTest(unittest.TestCase):
+    def test_published_total_rates(self):
+        # Bahcall et al., arXiv:astro-ph/9502003, Table VII, in 10^-46 cm^2.
+        # Their zero recoil cutoff differs from the channel's by about 1 keV.
+        # Allow 1% for the cutoff, table rounding and radiative approximations.
+        for e_nu, rates in ((20, (1820, 316)), (50, (4590, 790))):
+            for flavor, rate in zip(("e", "x"), rates):
+                with self.subTest(e_nu=e_nu, flavor=flavor):
+                    channel = es.Channel(flavor)
+                    actual = integrate_rate(
+                        lambda e_e: channel.dSigma_dE(e_nu, e_e),
+                        *channel.bounds_eE(e_nu),
+                    )
+                    assert_rate(self, actual, rate * 1e-46 * CM2_TO_MEV2, rtol=0.01)
 
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_values = (
-        (3, 1.7, 2.3427673889264988e-23),
-        (20, 18.0, 2.2641725887270564e-23),
-        (20, 18.4, 2.2579850452106914e-23),
-        (50, 48.7, 2.2212735153636973e-23),
-        (100, 97.0, 2.216109309506134e-23),
-    )
-
-    # iterable with tuples (eNu, eE, dSigma_dE(eNu, eE))
-    test_dSigma_dE_edgecases_values = (
-        (c.bounds_eNu[0] - 1e-6, c.eE_min, 0),  # eNu too small
-        (20, c.eE_min - 1e-6, 0),  # eE too small
-        (20, 20.259, 0),  # eE too large
-    )
-
-    # iterable with tuples (eNu, cosT, dSigma_dE(eNu, cosT))
-    test_dSigma_dCosT_values = (
-        (3, -0.50, 0.0),
-        (3, 0.00, 0.0),
-        (3, 0.50, 0.0),
-        (20, -0.99, 0.0),
-        (20, 0.00, 0.0),
-        (20, 0.99, 9.55532554942379e-21),
-        (50, -0.50, 0.0),
-        (50, 0.00, 0.0),
-        (50, 0.50, 4.4738155338186293e-23),
-    )
-
-    # iterable with tuples (eNu, cosT, get_eE(eNu, cosT))
-    test_get_eE_values = (
-        (3, -0.50, 0.7391887582525531),
-        (3, 0.00, 0.5109989),
-        (3, 0.50, 0.7391887582525531),
-        (20, -0.99, 14.490377038079016),
-        (20, 0.00, 0.5109989),
-        (20, 0.99, 14.490377038079016),
-        (50, -0.50, 0.8425819323212276),
-        (50, 0.00, 0.5109989),
-        (50, 0.50, 0.8425819323212276),
-    )
-
-    # iterable with tuples (eNu, bounds_eE(eNu)[0], bounds_eE(eNu)[1])
-    test_bounds_eE_values = (
-        (3, 0.77, 3.275551663171255),
-        (20, 0.77, 20.258722276922214),
-        (50, 0.77, 50.25679841169901),
-    )
-
-    # value of bounds_eNu[0]
-    test_bounds_eNu_minvalue = 0.4175023400112732
-
-
-# ensure that unittest doesn't run tests in the base class, via https://stackoverflow.com/a/22836015
-del CrossSectionTest
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_recoil_angle_and_jacobian(self):
+        e_nu = 20
+        mass = es.mE
+        for flavor in ("e", "eb", "x", "xb"):
+            channel = es.Channel(flavor)
+            with self.subTest(flavor=flavor):
+                lower, upper = channel.bounds_eE(e_nu)
+                self.assertAlmostEqual(upper - mass, 2 * e_nu**2 / (mass + 2 * e_nu))
+                self.assertAlmostEqual(channel.get_eE(e_nu, 1), upper)
+                self.assertEqual(channel.dSigma_dE(e_nu, (mass + lower) / 2), 0)
+                self.assertEqual(channel.dSigma_dE(channel.bounds_eNu[0] / 2, lower), 0)
+                self.assertEqual(channel.dSigma_dCosT(e_nu, -0.5), 0)
+                for cosine in (0.4, 0.8):
+                    energy = channel.get_eE(e_nu, cosine)
+                    recoil = energy - mass
+                    momentum = sqrt(recoil * (recoil + 2 * mass))
+                    # The outgoing neutrino is massless: (k - p_recoil)^2 = 0
+                    # with p_recoil the electron's change in four-momentum.
+                    self.assertAlmostEqual(momentum * cosine, recoil * (1 + mass / e_nu))
+                    # Integrate over a bin to check the Jacobian without differentiating
+                    # the production energy mapping.
+                    high_cosine = cosine + 0.05
+                    energy_rate = integrate_rate(
+                        lambda e_e: channel.dSigma_dE(e_nu, e_e),
+                        energy, channel.get_eE(e_nu, high_cosine),
+                    )
+                    angle_rate = integrate_rate(
+                        lambda cos_t: channel.dSigma_dCosT(e_nu, cos_t), cosine, high_cosine
+                    )
+                    self.assertGreater(energy_rate, 0)
+                    assert_rate(self, angle_rate, energy_rate, rtol=1e-5)
